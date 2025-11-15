@@ -7,7 +7,7 @@ import useImage from "use-image";
 
 import {
   Box, Button, Paper, Typography, ToggleButtonGroup, ToggleButton,
-  TextField, Select, MenuItem, FormControl, InputLabel, Dialog, Slide, Snackbar,IconButton, Switch, FormControlLabel
+  TextField, Select, MenuItem, FormControl, InputLabel, Dialog, Slide, Snackbar,IconButton, Switch, FormControlLabel, CircularProgress
 } from "@mui/material";
 
 // MUI Icons
@@ -45,12 +45,14 @@ export default function PrescriptionCropper({ apiBase }) {
   const [gender, setGender] = useState("");
   const [age, setAge] = useState("");
 
+  const [saving, setSaving] = useState(false);
+
   const [cameraMode, setCameraMode] = useState("environment"); // environment | user
 
   const [showMessage, setShowMessage] = useState({
     open: false,
+    type: "none",  // "loading" | "success" | "error"
     text: "",
-    severity: "success",
   });
 
   /* -------------------------------------- IMAGE UPLOAD -------------------------------------- */
@@ -122,44 +124,67 @@ export default function PrescriptionCropper({ apiBase }) {
 
   /* -------------------------------------- SAVE CROP ----------------------------------------- */
   async function saveCrop() {
-    const orig = await uploadOriginalImage();
-    if (!orig?.id) return alert("Upload failed");
-
-    const stage = stageRef.current;
-    const scaleX = image.width / stage.width();
-    const scaleY = image.height / stage.height();
-
-    const payload = { original_id: orig.id, label, gender, age };
-
-    if (mode === "rect" && rect) {
-      payload.bbox = {
-        x: Math.round(rect.x * scaleX),
-        y: Math.round(rect.y * scaleY),
-        width: Math.round(rect.width * scaleX),
-        height: Math.round(rect.height * scaleY),
-      };
-    } else if (mode === "free" && lines.length) {
-      const pts = lines[lines.length - 1].points;
-      payload.polygon = pts.reduce((arr, val, i) => (
-        i % 2 === 0
-          ? [...arr, [Math.round(val * scaleX), Math.round(pts[i + 1] * scaleY)]]
-          : arr
-      ), []);
-    }
-
-    await fetch(`${apiBase}/api/save_crop/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
+    // Step 1: Show loading
     setShowMessage({
       open: true,
-      text: "✅ Crop saved!",
-      severity: "success",
+      type: "loading",
+      text: "Processing...",
     });
+    setSaving(true);
+    try {
+      const orig = await uploadOriginalImage();
+      if (!orig?.id) throw new Error("Upload failed");
+    
+      // const orig = await uploadOriginalImage();
+      // if (!orig?.id) {
+      //   setSaving(false);
+      //   return alert("Upload failed");
+      // }
 
-    // Reset
+      const stage = stageRef.current;
+      const scaleX = image.width / stage.width();
+      const scaleY = image.height / stage.height();
+
+      const payload = { original_id: orig.id, label, gender, age };
+
+      if (mode === "rect" && rect) {
+        payload.bbox = {
+          x: Math.round(rect.x * scaleX),
+          y: Math.round(rect.y * scaleY),
+          width: Math.round(rect.width * scaleX),
+          height: Math.round(rect.height * scaleY),
+        };
+      } else if (mode === "free" && lines.length) {
+        const pts = lines[lines.length - 1].points;
+        payload.polygon = pts.reduce((arr, val, i) => (
+          i % 2 === 0
+            ? [...arr, [Math.round(val * scaleX), Math.round(pts[i + 1] * scaleY)]]
+            : arr
+        ), []);
+      }
+
+      await fetch(`${apiBase}/api/save_crop/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    setShowMessage({
+        open: true,
+        type: "success",
+        text: "Crop saved successfully!",
+      });
+    } 
+    catch (err) {
+      // Step 3: Convert to failure
+      setShowMessage({
+        open: true,
+        type: "error",
+        text: "Failed to save crop!",
+      });
+    }
+
+    setSaving(false);
+
     setRect(null);
     setLines([]);
     setLabel("");
@@ -167,11 +192,12 @@ export default function PrescriptionCropper({ apiBase }) {
     setAge("");
   }
 
+
   /* -------------------------------------- UI ------------------------------------------------ */
   return (
     <Box p={2}>
       
-      <Typography variant="h5">Cropper & Labeling</Typography>
+      <Typography variant="h5">PresCrop Labeling</Typography>
 
       {/* Upload / Camera Buttons */}
       <Box sx={{ display: "flex", gap: 2, mt: 2 }}>
@@ -291,13 +317,16 @@ export default function PrescriptionCropper({ apiBase }) {
               fullWidth
               variant="contained"
               color="success"
+              disabled={saving}
               onClick={() => {
                 saveCrop();
                 setOpenForm(false);
               }}
+              startIcon={saving && <CircularProgress size={18} />}
             >
-              Save
+              {saving ? "Saving..." : "Save"}
             </Button>
+
           </Box>
         </Box>
       </Dialog>
@@ -305,13 +334,31 @@ export default function PrescriptionCropper({ apiBase }) {
       {/* ✅ Snackbar */}
       <Snackbar
         open={showMessage.open}
-        autoHideDuration={2500}
+        autoHideDuration={showMessage.type === "loading" ? null : 2500}
         onClose={() => setShowMessage({ ...showMessage, open: false })}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       >
-        <MuiAlert severity={showMessage.severity} variant="filled">
-          {showMessage.text}
-        </MuiAlert>
+        {showMessage.type === "loading" ? (
+          <Paper
+            elevation={4}
+            sx={{
+              p: 2,
+              display: "flex",
+              alignItems: "center",
+              gap: 2,
+              bgcolor: "#fff",
+            }}
+          >
+            <CircularProgress size={22} />
+            <Typography>{showMessage.text}</Typography>
+          </Paper>
+        ) : (
+          <MuiAlert severity={showMessage.type} variant="filled">
+            {showMessage.text}
+          </MuiAlert>
+        )}
       </Snackbar>
+
     </Box>
     
   );
